@@ -21,7 +21,8 @@
   "requirements": [
     "aioesphomeapi==46.37.0",
     "esphome-dashboard-api==1.4.0",
-    "bleak-esphome==4.0.0"
+    "bleak-esphome==4.0.0",
+    "av==19.0.2"
   ],
   "zeroconf": ["_esphomelib._tcp.local."]
 }

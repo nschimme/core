@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+import av
+import numpy as np
 from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components import assist_satellite
@@ -53,3 +55,25 @@ def get_satellite_entity(
         return entity
 
     return None
+
+
+def encode_opus(pcm: bytes) -> list[bytes]:
+    """Encode 16 kHz 16-bit mono PCM to Opus packets, as a voice satellite does."""
+    encoder = av.CodecContext.create("libopus", "w")
+    encoder.sample_rate = 16000
+    encoder.layout = "mono"
+    encoder.format = "s16"
+    encoder.bit_rate = 32000
+    encoder.options = {"application": "lowdelay", "frame_duration": "20"}
+    frame = av.AudioFrame.from_ndarray(
+        np.frombuffer(pcm, dtype=np.int16)[None, :], format="s16", layout="mono"
+    )
+    frame.sample_rate = 16000
+    encoder.open()
+    fifo = av.AudioFifo()
+    fifo.write(frame)
+    return [
+        bytes(packet)
+        for chunk in fifo.read_many(320)
+        for packet in encoder.encode(chunk)
+    ]

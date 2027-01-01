@@ -678,6 +678,7 @@ automower-ble==0.2.9
 # homeassistant.components.autoskope
 autoskope_client==1.4.1
 
+# homeassistant.components.esphome
 # homeassistant.components.generic
 # homeassistant.components.stream
 av==19.0.2

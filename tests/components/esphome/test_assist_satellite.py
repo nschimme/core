@@ -68,7 +68,7 @@ from homeassistant.helpers.network import get_url
 from homeassistant.setup import async_setup_component
 from homeassistant.util.async_ import create_eager_task
 
-from .common import get_satellite_entity
+from .common import encode_opus, get_satellite_entity
 from .conftest import MockESPHomeDeviceType
 
 from tests.components.tts.common import MockResultStream
@@ -4009,3 +4009,67 @@ async def test_wake_word_audio_waits_for_the_satellite_configuration(
         await hass.async_block_till_done()
 
     assert mock_device.voice_assistant_wake_word_audio is expected
+
+
+@pytest.mark.parametrize(
+    ("flags", "opus"),
+    [
+        pytest.param(VoiceAssistantCommandFlag.OPUS_AUDIO, True, id="opus"),
+        # A device that accepts Opus can still send PCM
+        pytest.param(0, False, id="pcm"),
+    ],
+)
+async def test_opus_audio(
+    hass: HomeAssistant,
+    mock_client: APIClient,
+    mock_esphome_device: MockESPHomeDeviceType,
+    flags: int,
+    opus: bool,
+) -> None:
+    """Test Opus is accepted, and decoded only in the runs that send it."""
+    mock_device = await mock_esphome_device(
+        mock_client=mock_client,
+        device_info={
+            "voice_assistant_feature_flags": VoiceAssistantFeature.VOICE_ASSISTANT
+            | VoiceAssistantFeature.API_AUDIO
+        },
+    )
+    await hass.async_block_till_done()
+    assert mock_device.voice_assistant_opus_audio
+
+    satellite = get_satellite_entity(hass, mock_device.device_info.mac_address)
+    assert satellite is not None
+
+    packets = encode_opus(bytes(640 * 10))
+    pipeline_finished = asyncio.Event()
+    chunks: list[bytes] = []
+
+    async def async_pipeline_from_audio_stream(
+        *args: Any, stt_stream: AsyncIterable[bytes], **kwargs: Any
+    ) -> None:
+        chunks.extend([chunk async for chunk in stt_stream if chunk])
+        pipeline_finished.set()
+
+    with patch(
+        "homeassistant.components.assist_satellite.entity.async_pipeline_from_audio_stream",
+        new=async_pipeline_from_audio_stream,
+    ):
+        async with asyncio.timeout(1):
+            await satellite.handle_pipeline_start(
+                conversation_id="",
+                flags=flags,
+                audio_settings=VoiceAssistantAudioSettings(),
+                wake_word_phrase=None,
+            )
+            for packet in packets:
+                await satellite.handle_audio(packet)
+            await satellite.handle_pipeline_stop(abort=False)
+            await pipeline_finished.wait()
+
+    if opus:
+        # 20 ms of silence per packet; the resampler may keep up to a packet back
+        pcm = b"".join(chunks)
+        assert 640 * (len(packets) - 1) <= len(pcm) <= 640 * (len(packets) + 1)
+        assert max(map(abs, struct.unpack(f"<{len(pcm) // 2}h", pcm))) < 10
+    else:
+        assert chunks == packets

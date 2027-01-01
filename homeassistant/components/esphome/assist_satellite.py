@@ -60,6 +60,7 @@ from .entity import EsphomeAssistEntity, convert_api_error_ha_error
 from .entry_data import ESPHomeConfigEntry
 from .enum_mapper import EsphomeEnumMapper
 from .ffmpeg_proxy import async_create_proxy_url
+from .opus_decoder import OpusDecoder
 from .wav_parser import stream_wav
 
 PARALLEL_UPDATES = 0
@@ -163,6 +164,7 @@ class EsphomeAssistSatellite(
         self._audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         self._tts_streaming_task: asyncio.Task | None = None
         self._udp_server: VoiceAssistantUDPServer | None = None
+        self._opus_decoder: OpusDecoder | None = None
         self._udp_start_generation = 0
 
         # Empty config. Updated when added to HA.
@@ -321,6 +323,7 @@ class EsphomeAssistSatellite(
             handle_audio=self.handle_audio,
             handle_announcement_finished=self.handle_announcement_finished,
             wake_word_audio=self._wake_word_audio_subscribed,
+            opus_audio=True,
         )
 
     @callback
@@ -603,6 +606,10 @@ class EsphomeAssistSatellite(
         self._cancel_pipeline_request()
         self._stop_udp_server()
         audio_queue = self._audio_queue = asyncio.Queue()
+        # The device decides for each run, and may fall back to PCM
+        self._opus_decoder = (
+            OpusDecoder() if flags & VoiceAssistantCommandFlag.OPUS_AUDIO else None
+        )
 
         if self._tts_streaming_task is not None:
             # Cancel current TTS response
@@ -798,6 +805,9 @@ class EsphomeAssistSatellite(
         ):
             # Non-enhanced audio (channel 1)
             active_data = data2
+
+        if self._opus_decoder is not None:
+            active_data = self._opus_decoder.decode(active_data)
 
         self._audio_queue.put_nowait(active_data)
 
